@@ -15,19 +15,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Create fix branches
+      - name: Create fix branch
         run: |
           set -euo pipefail
           base=630437784cb6fa4c706c7c85df2238397f811091
-          cp triage/fix-6833.patch /tmp/fix-6833.patch
           cp triage/fix-5351.patch /tmp/fix-5351.patch
           git config user.name "luigiilgufoToPo21"
           git config user.email "luigiilgufoToPo21@users.noreply.github.com"
-          git checkout -B fix/player-top-action-colors "$base"
-          git apply /tmp/fix-6833.patch
-          git add shared/src/commonMain/kotlin/com/metrolist/shared/ui/player/PlayerScreen.kt
-          git commit -m "fix(player): match top-bar button colors to player controls"
-          git push origin HEAD:refs/heads/fix/player-top-action-colors
           git checkout -B fix/android-sign-in-play-store-redirect "$base"
           git apply /tmp/fix-5351.patch
           git add androidApp/src/main/kotlin/com/metrolist/android/ui/screens/LoginScreen.kt

@@ -39,7 +39,7 @@ index c61bc034a..6a303520e 100644
 +
  @SuppressLint("SetJavaScriptEnabled")
  private fun WebSettings.configureForLogin(userAgent: String) {
-     javascriptEnabled = true
+     javaScriptEnabled = true
 @@ -571,7 +598,7 @@ fun LoginScreen(
                                          return action != LoginNavigationAction.LOAD_IN_CURRENT_WEBVIEW
                                      }

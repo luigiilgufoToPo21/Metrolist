@@ -1,0 +1,104 @@
+name: Rinascita build and release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create rinascita branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "luigiilgufoToPo21"
+          git config user.email "luigiilgufoToPo21@users.noreply.github.com"
+          git fetch origin main fix/player-top-action-colors fix/android-sign-in-play-store-redirect
+          git checkout -B rinascita origin/main
+          git cherry-pick origin/fix/player-top-action-colors
+          git cherry-pick origin/fix/android-sign-in-play-store-redirect
+          python3 rinascita/merge_it.py shared/src/commonMain/composeResources/values/strings.xml shared/src/commonMain/composeResources/values-it/strings.xml rinascita/it_new_entries.xml
+          python3 scripts/check_compose_resource_escapes.py
+          python3 scripts/check_translation_mechanics.py
+          git add shared/src/commonMain/composeResources/values-it/strings.xml
+          git commit -m "feat(i18n): complete the Italian catalog"
+          git push --force origin HEAD:refs/heads/rinascita
+          git log --oneline -3
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Check out rinascita
+        uses: actions/checkout@v4
+        with:
+          ref: rinascita
+          submodules: recursive
+      - name: Set up JDK 25
+        uses: ./.github/actions/setup-jdk
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          sm="$(ls "$sdk"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
+          test -n "$sm" || { echo "sdkmanager not found under $sdk"; exit 1; }
+          (yes | "$sm" --licenses > /tmp/sdk-licenses.log 2>&1) || true
+          (yes | "$sm" "platform-tools" "platforms;android-37.2" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;30.0.16248370" "cmake;4.1.2" > /tmp/sdk-install.log 2>&1) || { echo "SDK install failed"; tail -25 /tmp/sdk-install.log; exit 1; }
+          tail -2 /tmp/sdk-install.log
+      - name: Build universal debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          if ! ./gradlew :androidApp:assembleStandardDebug --no-daemon --max-workers=4 --no-configuration-cache "-Dorg.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -XX:+UseParallelGC -Dfile.encoding=UTF-8" > /tmp/build.log 2>&1; then
+            echo "BUILD FAILED"
+            grep -aE "^e: |FAILED|What went wrong|Caused by|error:|Could not|> Task .* FAILED" /tmp/build.log | head -40 || true
+            tail -25 /tmp/build.log
+            exit 1
+          fi
+          tail -3 /tmp/build.log
+      - name: Collect APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^appVersion=//p' gradle.properties)"
+          python3 scripts/collect_android_apks.py androidApp/build/outputs/apk/standard/debug dist "$version" debug
+          ls -l dist
+          mkdir -p release
+          cp dist/metrolist-android-"$version"-debug.apk release/Metrolist-v14.2.1-rinascita-it.apk
+          sha256sum release/Metrolist-v14.2.1-rinascita-it.apk | tee release/SHA256SUMS.txt
+      - name: Create release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/notes.md <<'EOF'
+          # Metrolist v14.2.1-rinascita-it (versione di Giovanni)
+
+          Questa è la build "rinascita" di Giovanni: Metrolist 14.2.1 con l'italiano completo e due correzioni. Data della build: 28 dicembre 2026.
+
+          - Italiano completo: tutte le 2.928 voci traducibili di `values-it/strings.xml` sono tradotte (142 nuove traduzioni). Restano in inglese solo le 275 voci marcate `translatable="false"` (nomi di marca, schermate di crash, strumenti di sviluppo), come previsto dal progetto.
+          - Fix di #6833 (PR #7002): i pulsanti collapse e cast della barra superiore del player usano gli stessi colori degli altri controlli.
+          - Fix di #5351 (PR #7003): il login Google su Android non apre più la pagina Play Store.
+
+          L'APK è un debug universale, firmato con la chiave di debug: si installa accanto all'app ufficiale (pacchetto `com.metrolist.music.debug`, nome "Metrolist Debug"). Non è una release ufficiale. Il progetto originale è MetrolistGroup/Metrolist: https://github.com/MetrolistGroup/Metrolist
+          EOF
+          if gh release view v14.2.1-rinascita-it --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload v14.2.1-rinascita-it release/Metrolist-v14.2.1-rinascita-it.apk release/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create v14.2.1-rinascita-it release/Metrolist-v14.2.1-rinascita-it.apk release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target rinascita --title "v14.2.1-rinascita-it" --notes-file /tmp/notes.md
+          fi
+          gh release view v14.2.1-rinascita-it --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[] | .name + " " + (.size|tostring))'

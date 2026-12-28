@@ -45,18 +45,25 @@ jobs:
           submodules: recursive
       - name: Set up JDK 25
         uses: ./.github/actions/setup-jdk
-      - name: Install Android SDK packages
+      - name: Check Android SDK
         shell: bash
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
-          sm="$(ls "$sdk"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
-          test -n "$sm" || { echo "sdkmanager not found under $sdk"; exit 1; }
-          (yes | "$sm" --licenses > /tmp/sdk-licenses.log 2>&1) || true
-          (yes | "$sm" "platform-tools" "platforms;android-37.2" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;30.0.16248370" "cmake;4.1.2" > /tmp/sdk-install.log 2>&1) || { echo "SDK install failed"; tail -25 /tmp/sdk-install.log; exit 1; }
-          tail -2 /tmp/sdk-install.log
+          echo "SDK dirs: $(ls "$sdk" | tr '\n' ' ')"
+          missing=0
+          for d in "platforms/android-37.2" "build-tools/37.0.0" "build-tools/36.0.0" "ndk/30.0.16248370" "cmake/4.1.2" "platform-tools"; do
+            if [ -d "$sdk/$d" ]; then echo "OK $d"; else echo "MISSING $d"; missing=1; fi
+          done
+          if [ "$missing" = 1 ]; then
+            sm="$(find "$sdk/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -1 || true)"
+            echo "sdkmanager=$sm"
+            test -n "$sm"
+            (yes | "$sm" --licenses > /tmp/sdk-licenses.log 2>&1) || true
+            (yes | "$sm" "platforms;android-37.2" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;30.0.16248370" "cmake;4.1.2" > /tmp/sdk-install.log 2>&1) || { echo "SDK install failed"; tail -15 /tmp/sdk-install.log; exit 1; }
+          fi
       - name: Build universal debug APK
         shell: bash
         run: |
@@ -64,8 +71,9 @@ jobs:
           chmod +x ./gradlew
           if ! ./gradlew :androidApp:assembleStandardDebug --no-daemon --max-workers=4 --no-configuration-cache "-Dorg.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -XX:+UseParallelGC -Dfile.encoding=UTF-8" > /tmp/build.log 2>&1; then
             echo "BUILD FAILED"
-            grep -aE "^e: |FAILED|What went wrong|Caused by|error:|Could not|> Task .* FAILED" /tmp/build.log | head -40 || true
-            tail -25 /tmp/build.log
+            grep -aE "^e: |FAILED|What went wrong|Caused by|error:|Could not|> Task .* FAILED|Could not determine|CMake|NDK" /tmp/build.log | head -40 || true
+            echo "--- tail ---"
+            tail -40 /tmp/build.log
             exit 1
           fi
           tail -3 /tmp/build.log
